@@ -1,0 +1,43 @@
+import pandas as pd
+import requests
+from datetime import datetime, timedelta
+
+def fetch_smard_data(filter_id, region="DE", resolution="quarterhour"):
+    """
+    Fetches data from the SMARD API. 
+    Filter IDs for 2026: 
+    - 1223: Forecasted Generation
+    - 1224: Forecasted Consumption
+    - 410:  Day-Ahead Prices
+    """
+    # 2026 API uses unix timestamps in milliseconds
+    end_date = int(datetime.now().timestamp() * 1000)
+    start_date = int((datetime.now() - timedelta(days=7)).timestamp() * 1000)
+    
+    # Construction of the JSON endpoint
+    url = f"https://www.smard.de/app/chart_data/{filter_id}/{region}/index_{resolution}.json"
+    
+    # In a real setup, you'd iterate through the index file to get all timestamps.
+    # For this starter, we fetch the latest available data block.
+    response = requests.get(url).json()
+    latest_timestamp = response['timestamps'][-1]
+    
+    data_url = f"https://www.smard.de/app/chart_data/{filter_id}/{region}/{filter_id}_{region}_{resolution}_{latest_timestamp}.json"
+    data_res = requests.get(data_url).json()
+    
+    df = pd.DataFrame(data_res['series'], columns=['timestamp', 'value'])
+    df['timestamp'] = pd.to_datetime(df['timestamp'], unit='ms')
+    return df.set_index('timestamp')
+
+# --- 1. Fetch Price and Forecast ---
+price_df = fetch_smard_data(410)  # Day-Ahead Price
+wind_df = fetch_smard_data(1223) # Forecasted Generation (Wind/Solar)
+
+# --- 2. The 15-Minute Alignment Layer ---
+# If your weather data is hourly, we 'upsample' it to 15-min to match the price
+# We use 'ffill' (forward fill) because the 12:00 forecast applies to the next hour
+combined_df = price_df.resample('15T').ffill()
+combined_df['wind_forecast'] = wind_df['value'].resample('15T').ffill()
+
+print("Aligned Dataset for 2026 DAM Modeling:")
+print(combined_df.head())
